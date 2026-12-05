@@ -1,0 +1,9 @@
+{
+  "model": "all-MiniLM-L6-v2",
+  "dim": 384,
+  "n_chunks": 92,
+  "max_tokens": 180,
+  "overlap_tokens": 40,
+  "model_max_seq_length": 512,
+  "embed_text": "title | section + newline + chunk text"
+}
