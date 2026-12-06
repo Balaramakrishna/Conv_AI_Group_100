@@ -3,12 +3,18 @@ from __future__ import annotations
 """
 retriever.py
 
-retriever the index built by build_index.py saved in embeddings_chunks folder.
+Searches the index built by build_index.py (saved in the embeddings_chunks folder).
+
+The embedding model all-MiniLM-L6-v2 is loaded from the Hugging Face Hub by name. The first run
+needs internet and downloads about 90 MB into the Hugging Face cache (~/.cache/huggingface);
+later runs reuse the cache. To work fully offline afterwards, set the environment variable
+HF_HUB_OFFLINE=1 (PowerShell: $env:HF_HUB_OFFLINE="1"). To use a local folder instead, set
+EMBED_MODEL_PATH or pass model_path.
 
 Programmatic usage (e.g. from RAG pipeline):
     from retriever import SearchIndex
     searcher = SearchIndex()
-    results = searcher.retriever("how do I apply for a driving licence", top_k=3)
+    results = searcher.query("how do I apply for a driving licence", top_k=3)
     for r in results:
         print(r["score"], r["title"], r["page"], r["section"])
         print(r["text"])
@@ -19,19 +25,18 @@ import json
 import os
 from pathlib import Path
 
-os.environ.setdefault("HF_HUB_OFFLINE", "1")   # before sentence_transformers is imported
-
 import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 
-MODEL_NAME = "all-MiniLM-L6-v2"   # must match build_index.py
+MODEL_NAME = "all-MiniLM-L6-v2"   # must be the same model that build_index.py used
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Defaults are relative to the PROJECT ROOT (the folder above src/), so the
 # script works no matter which directory you run it from.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODEL_PATH = str(PROJECT_ROOT / "model")
+# Hugging Face Hub id (downloaded and cached automatically). A local folder path also works.
+DEFAULT_MODEL_PATH = os.environ.get("EMBED_MODEL_PATH") or "sentence-transformers/all-MiniLM-L6-v2"
 DEFAULT_INDEX_DIR = str(
     PROJECT_ROOT / "embeddings_chunks"
     if (PROJECT_ROOT / "embeddings_chunks").exists()
@@ -52,8 +57,6 @@ class SearchIndex:
         for p in (emb_path, chunks_path):
             if not os.path.exists(p):
                 raise FileNotFoundError(f"{os.path.basename(p)} not found in {index_dir}\nRun build_index.py first.")
-        if not os.path.isfile(os.path.join(model_path, "config.json")):
-            raise FileNotFoundError(f"Embedding model not found in {os.path.abspath(model_path)}")
 
         print(f"Loading index from {os.path.abspath(index_dir)} ...")
         self.embeddings = np.load(emb_path)          # shape: (N, dim)
@@ -63,8 +66,14 @@ class SearchIndex:
                 self.chunks.append(json.loads(line))
         print(f"Loaded {len(self.chunks)} chunks.")
 
-        print(f"Loading model [{MODEL_NAME}] on [{DEVICE}] ...")
-        self.model = SentenceTransformer(model_path, device=DEVICE)
+        print(f"Loading model [{model_path}] on [{DEVICE}] ...")
+        try:
+            self.model = SentenceTransformer(model_path, device=DEVICE)
+        except Exception as e:
+            raise RuntimeError(
+                f"Could not load the embedding model '{model_path}'. The first run needs internet access "
+                f"to download it from Hugging Face (or set EMBED_MODEL_PATH to a local folder).\n{e}"
+            ) from e
         self.last_best_score = None     # best score of the most recent query (useful for tuning the threshold)
         print("Ready.\n")
 
