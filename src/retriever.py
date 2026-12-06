@@ -5,11 +5,7 @@ retriever.py
 
 Searches the index built by build_index.py (saved in the embeddings_chunks folder).
 
-The embedding model all-MiniLM-L6-v2 is loaded from the Hugging Face Hub by name. The first run
-needs internet and downloads about 90 MB into the Hugging Face cache (~/.cache/huggingface);
-later runs reuse the cache. To work fully offline afterwards, set the environment variable
-HF_HUB_OFFLINE=1 (PowerShell: $env:HF_HUB_OFFLINE="1"). To use a local folder instead, set
-EMBED_MODEL_PATH or pass model_path.
+The embedding model all-MiniLM-L6-v2 is loaded from the Hugging Face Hub by name. 
 
 Programmatic usage (e.g. from RAG pipeline):
     from retriever import SearchIndex
@@ -35,7 +31,7 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 # Defaults are relative to the PROJECT ROOT (the folder above src/), so the
 # script works no matter which directory you run it from.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-# Hugging Face Hub id (downloaded and cached automatically). A local folder path also works.
+# Hugging Face Hub id
 DEFAULT_MODEL_PATH = os.environ.get("EMBED_MODEL_PATH") or "sentence-transformers/all-MiniLM-L6-v2"
 DEFAULT_INDEX_DIR = str(
     PROJECT_ROOT / "embeddings_chunks"
@@ -43,9 +39,9 @@ DEFAULT_INDEX_DIR = str(
     else PROJECT_ROOT / "index"
 )
 
-# Cosine similarity threshold below which we don't trust the match.
-# Range: 0.0 - 1.0. Raise if you get too many irrelevant results,
-# lower if valid questions return "no match found".
+# Cosine similarity threshold below which match is incorrect.
+# Range: 0.0 - 1.0.,
+# lower the score if valid questions return "no match found".
 DEFAULT_MIN_SCORE = 0.45
 
 
@@ -74,7 +70,7 @@ class SearchIndex:
                 f"Could not load the embedding model '{model_path}'. The first run needs internet access "
                 f"to download it from Hugging Face (or set EMBED_MODEL_PATH to a local folder).\n{e}"
             ) from e
-        self.last_best_score = None     # best score of the most recent query (useful for tuning the threshold)
+        self.last_best_score = None     # best score of the most recent query
         print("Ready.\n")
 
     def query(self, question: str, top_k: int = 3, min_score: float = DEFAULT_MIN_SCORE):
