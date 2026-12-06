@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """
 retriever.py
 
@@ -88,3 +90,34 @@ class SearchIndex:
             chunk["score"] = score
             results.append(chunk)
         return results
+
+# Conversation workflow adapter; SearchIndex.query remains available to scripts.
+from dataclasses import dataclass
+
+
+@dataclass
+class Chunk:
+    chunk_id: str
+    doc_id: str
+    title: str
+    section: str
+    text: str
+    score: float
+    page: int | None = None
+    file: str | None = None
+    url: str | None = None
+
+
+_search_index = None
+
+
+def search(query: str, k: int = 4, min_score: float = 0.30) -> list[Chunk]:
+    global _search_index
+    if _search_index is None:
+        index_path = Path(os.getenv("INDEX_DIR", DEFAULT_INDEX_DIR))
+        if not index_path.is_absolute():
+            index_path = PROJECT_ROOT / index_path
+        _search_index = SearchIndex(str(index_path), os.getenv("EMBED_MODEL_PATH", DEFAULT_MODEL_PATH))
+    return [Chunk(**{key: value for key, value in record.items()
+                     if key in Chunk.__dataclass_fields__})
+            for record in _search_index.query(query, top_k=k, min_score=min_score)]
