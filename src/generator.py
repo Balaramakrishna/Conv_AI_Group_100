@@ -1,12 +1,10 @@
-from __future__ import annotations
-
 """
 generator.py
 
 Grounded answer generation + validation for the Citizen Public-Service FAQ
 Assistant (the L7-L8 half of the RAG pipeline).
 
-    retrieved chunks (from query.py)  ->  prompt with [S1]..[Sn] sources
+    retrieved chunks (from retriever.py)  ->  prompt with [S1]..[Sn] sources
         -> LLM  ->  validate citations  ->  answer + source list
 
 What it guarantees
@@ -16,30 +14,26 @@ What it guarantees
     * Still invalid / LLM unreachable -> safe extractive fallback (top chunk text + citation).
     * Numbers in the answer (fees, days) that appear in none of the sources -> reported as warnings.
 
-Backends (pick with --backend or the LLM_BACKEND env variable):
-    ollama        local server, e.g.  ollama pull qwen2.5:3b-instruct   (no extra Python packages)
-    transformers  Hugging Face model in-process (Colab GPU or local), needs: pip install transformers accelerate torch
+The LLM is Gemma, loaded with Hugging Face transformers in llm_client.py
+(needs: pip install -U transformers accelerate torch; use a GPU such as a Colab T4 for speed).
 
 CLI:
-    python src/generator.py --backend ollama --model qwen2.5:3b-instruct --question "documents for fresh passport"
-    python src/generator.py --backend transformers --model Qwen/Qwen2.5-3B-Instruct      # interactive
+    python src/generator.py --question "documents for fresh passport"        # Gemma 4 E2B
+    python src/generator.py --model google/gemma-4-E4B-it --load_in_4bit      # interactive, bigger model
 
 Programmatic:
     from generator import Generator, make_client, format_response
-    gen = Generator(make_client("ollama", "qwen2.5:3b-instruct"))
-    result = gen.answer(question, chunks)      # chunks = SearchIndex.query(...) results
+    gen = Generator(make_client())          # or make_client("google/gemma-4-E4B-it", load_in_4bit=True)
+    result = gen.answer(question, chunks)      # chunks = retriever.search(...) or SearchIndex.query(...) results
     print(format_response(result))
 """
 
-from dataclasses import dataclass, field
-from collections.abc import Mapping
-
 import argparse
 import json
-import os
 import re
-import urllib.error
-import urllib.request
+from dataclasses import asdict, is_dataclass
+
+from llm_client import DEFAULT_MODEL, LLMError, TransformersClient, make_client  # noqa: F401
 
 NO_GUIDANCE = "I don't have guidance on that in the available documents."
 
@@ -56,87 +50,6 @@ Rules:
 5. Do not invent fees, dates, deadlines, document names or office names. Copy numbers exactly as written in the sources.
 6. Be concise. Use short bullet points for lists of documents or steps.
 7. Do not ask for or repeat personal details (ID numbers, phone numbers, addresses)."""
-
-
-# ---------------------------------------------------------------------------
-# LLM backends
-# ---------------------------------------------------------------------------
-
-class LLMError(RuntimeError):
-    """Raised when the LLM backend cannot produce a reply."""
-
-
-class OllamaClient:
-    """Talks to a local Ollama server over HTTP (standard library only)."""
-
-    def __init__(self, model: str = "qwen2.5:3b-instruct", url: str = None, timeout: int = 300):
-        self.model = model
-        self.url = (url or os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
-        self.timeout = timeout
-
-    def chat(self, messages, max_new_tokens: int = 300) -> str:
-        payload = json.dumps({
-            "model": self.model,
-            "messages": messages,
-            "stream": False,
-            "options": {"temperature": 0, "num_predict": max_new_tokens},
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"{self.url}/api/chat", data=payload, headers={"Content-Type": "application/json"}
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:      # e.g. 404 = model not pulled
-            body = e.read().decode("utf-8", errors="ignore")[:300]
-            raise LLMError(f"Ollama returned HTTP {e.code}: {body}") from e
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise LLMError(
-                f"Cannot reach Ollama at {self.url} ({e}). "
-                f"Is it running, and is the model pulled (ollama pull {self.model})?"
-            ) from e
-        try:
-            return data["message"]["content"]
-        except (KeyError, TypeError) as e:
-            raise LLMError(f"Unexpected Ollama response: {str(data)[:200]}") from e
-
-
-class TransformersClient:
-    """Runs a Hugging Face chat model in-process (GPU if available)."""
-
-    def __init__(self, model: str = "Qwen/Qwen2.5-3B-Instruct"):
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-
-        self._torch = torch
-        self.tok = AutoTokenizer.from_pretrained(model)
-        use_cuda = torch.cuda.is_available()
-        self.llm = AutoModelForCausalLM.from_pretrained(
-            model,
-            torch_dtype=torch.float16 if use_cuda else torch.float32,
-            device_map="auto" if use_cuda else None,
-        )
-
-    def chat(self, messages, max_new_tokens: int = 300) -> str:
-        try:
-            text = self.tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-            inputs = self.tok(text, return_tensors="pt").to(self.llm.device)
-            with self._torch.no_grad():
-                out = self.llm.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
-            return self.tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True)
-        except Exception as e:
-            raise LLMError(f"Transformers generation failed: {e}") from e
-
-
-DEFAULT_MODELS = {"ollama": "qwen2.5:3b-instruct", "transformers": "Qwen/Qwen2.5-3B-Instruct"}
-
-
-def make_client(backend: str = None, model: str = None):
-    backend = (backend or os.environ.get("LLM_PROVIDER") or os.environ.get("LLM_BACKEND") or "ollama").lower()
-    if backend not in DEFAULT_MODELS:
-        raise ValueError(f"Unknown backend '{backend}'. Choose from: {', '.join(DEFAULT_MODELS)}")
-    model = model or os.environ.get("LLM_MODEL") or DEFAULT_MODELS[backend]
-    return OllamaClient(model) if backend == "ollama" else TransformersClient(model)
 
 
 # ---------------------------------------------------------------------------
@@ -235,7 +148,6 @@ class Generator:
             out.append({
                 "id": f"S{i}", "title": c.get("title"), "page": c.get("page"),
                 "section": c.get("section"), "file": c.get("file"), "score": c.get("score"),
-                "chunk_id": c.get("chunk_id"), "url": c.get("url"),
             })
         return out
 
@@ -253,6 +165,8 @@ class Generator:
 
     # ---- main entry point ------------------------------------------------
     def answer(self, question: str, chunks):
+        # Accept dicts (SearchIndex.query) as well as Chunk dataclass objects (retriever.search).
+        chunks = [asdict(c) if is_dataclass(c) and not isinstance(c, type) else c for c in chunks]
         if not chunks:
             return {"answer": NO_GUIDANCE, "status": "no_context", "detail": "nothing retrieved above the threshold",
                     "attempts": 0, "citations": [], "warnings": []}
@@ -304,58 +218,8 @@ def format_response(result: dict) -> str:
     return text
 
 
-@dataclass
-class Answer:
-    """Answer contract consumed by the conversation orchestrator.
-
-    cited_ids contains persistent chunk IDs, not temporary S1 prompt labels.
-    grounded records citation checks, not a guarantee of factual entailment.
-    """
-    text: str
-    cited_ids: list[str]
-    grounded: bool
-    status: str = "ok"
-    warnings: list[str] = field(default_factory=list)
-
-
-def _chunk_dict(chunk):
-    if isinstance(chunk, Mapping):
-        return dict(chunk)
-    return {name: getattr(chunk, name) for name in
-            ("chunk_id", "doc_id", "title", "section", "text", "score", "page", "file", "url")
-            if hasattr(chunk, name)}
-
-
-def answer(question: str, chunks, client=None) -> Answer:
-    """Generate from dict or object chunks, with an optional client for testing.
-
-    Backend construction is lazy: empty retrieval never loads a model.
-    Invalid output or unavailable backends decline instead of presenting an
-    unrelated excerpt as an answer.
-    """
-    records = [_chunk_dict(c) for c in chunks]
-    if not records:
-        return Answer(NO_GUIDANCE, [], False, "no_context")
-    if any(not c.get("chunk_id") for c in records):
-        raise ValueError("Every retrieved chunk must have a chunk_id")
-    try:
-        result = Generator(client if client is not None else make_client()).answer(question, records)
-    except Exception:
-        return Answer(NO_GUIDANCE, [], False, "backend_error")
-    if result["status"] != "ok" or result["warnings"]:
-        return Answer(NO_GUIDANCE, [], False, result["status"], result["warnings"])
-    ids = extract_citation_ids(result["answer"])
-    # Convert source labels to the stable IDs used by orchestrator sources/logs.
-    def replace_marker(match):
-        return "".join("[" + records[int(n) - 1]["chunk_id"] + "]"
-                       for n in re.findall(r"S(\d+)", match.group(1)))
-    text = MARKER_RE.sub(replace_marker, result["answer"])
-    return Answer(text, [records[i - 1]["chunk_id"] for i in ids], True,
-                  result["status"], result["warnings"])
-
-
 # ---------------------------------------------------------------------------
-# CLI: retrieval (query.py) + generation, end to end
+# CLI: retrieval (retriever.py) + generation, end to end
 # ---------------------------------------------------------------------------
 
 def _run_once(searcher, gen, question, top_k, min_score, as_json=False):
@@ -370,8 +234,8 @@ def _run_once(searcher, gen, question, top_k, min_score, as_json=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ask a question: retrieve chunks, then generate a grounded answer.")
-    parser.add_argument("--backend", default=None, choices=list(DEFAULT_MODELS), help="Default: $LLM_BACKEND or ollama")
-    parser.add_argument("--model", default=None, help="Ollama tag or Hugging Face id/local folder")
+    parser.add_argument("--model", default=None, help=f"Hugging Face id or local folder. Default: $LLM_MODEL or {DEFAULT_MODEL}")
+    parser.add_argument("--load_in_4bit", action="store_true", help="GPU only; lets E4B fit on a 15 GB T4")
     parser.add_argument("--question", default=None, help="Ask once and exit. Omit for interactive mode.")
     parser.add_argument("--index_dir", default=None)
     parser.add_argument("--embed_model_path", default=None, help="Folder of the all-MiniLM-L6-v2 retriever model")
@@ -381,13 +245,9 @@ if __name__ == "__main__":
     parser.add_argument("--json", action="store_true", help="Print the full result dict as JSON")
     args = parser.parse_args()
 
-    # Load the LLM BEFORE importing query.py: query.py switches Hugging Face to offline mode.
-    if __package__ in (None, ""):
-        import sys
-        from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    client = make_client(args.backend, args.model)
-    from src.retriever import DEFAULT_INDEX_DIR, DEFAULT_MIN_SCORE, DEFAULT_MODEL_PATH, SearchIndex
+    # Load the LLM first; the retriever's embedding model is loaded afterwards, on first use.
+    client = make_client(args.model, load_in_4bit=args.load_in_4bit)
+    from retriever import DEFAULT_INDEX_DIR, DEFAULT_MIN_SCORE, DEFAULT_MODEL_PATH, SearchIndex
 
     searcher = SearchIndex(args.index_dir or DEFAULT_INDEX_DIR, args.embed_model_path or DEFAULT_MODEL_PATH)
     gen = Generator(client, max_new_tokens=args.max_new_tokens)
