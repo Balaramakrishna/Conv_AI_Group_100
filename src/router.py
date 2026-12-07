@@ -8,6 +8,7 @@ import difflib
 import re
 from dataclasses import dataclass
 
+from src.followup import refers_back, rewrite as rewrite_follow_up
 from src.session import Session
 
 MAX_CLARIFY_ATTEMPTS = 2
@@ -209,10 +210,11 @@ def route(text: str, session: Session) -> Route:
         return Route("answer", "other_topic", text, None, False,
                      "unsupported topic sent to retrieval so the score threshold decides")
 
-    if needs_context(text):
+    if needs_context(text) or refers_back(text):
         if active:
-            return Route("answer", "follow_up", f"{active.name}: {text}", active.id, True,
-                         "follow-up rewritten with active service")
+            query = rewrite_follow_up(text, active.name, session.topic_question())
+            return Route("answer", "follow_up", query, active.id, True,
+                         "follow-up rewritten with active service and topic question")
         return Route("clarify", "needs_service", reason="no service in text or state",
                      pending_question=text)
 
