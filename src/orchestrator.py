@@ -110,6 +110,7 @@ class Orchestrator:
                          active_service_before=session.active_service)
             reply = self._act(route, session, debug)
             self._update_state(route, reply, session, prep.text)
+            self.store.save(session)
 
         debug["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
         self._log_turn(session_id, prep, route, reply)
@@ -173,7 +174,7 @@ class Orchestrator:
             if route.service:
                 session.active_service = route.service
             session.clear_pending()
-        session.add_turn(user_text, route.query or user_text, reply.action)
+        session.add_turn(user_text, route.query or user_text, reply.action, route.intent)
 
     def _log_turn(self, session_id: str, prep, route: Route | None, reply: Reply) -> None:
         record = {

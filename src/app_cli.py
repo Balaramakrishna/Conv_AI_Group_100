@@ -14,9 +14,11 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.orchestrator import Orchestrator, Reply
+from src.session import SessionStore
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INDEX_DIR = "embeddings_chunks"
+DEFAULT_SESSION_DIR = "evidence/sessions"
 REQUIRED_INDEX_FILES = ("embeddings.npy", "chunks.jsonl")
 REBUILD_COMMAND = "python -m src.index"
 
@@ -84,7 +86,9 @@ def main(argv: list[str] | None = None, orchestrator: Orchestrator | None = None
         return EXIT_INDEX_MISSING
 
     if orchestrator is None:
-        orchestrator = Orchestrator()
+        session_dir = Path(os.getenv("SESSION_DIR", DEFAULT_SESSION_DIR))
+        orchestrator = Orchestrator(store=SessionStore(session_dir if session_dir.is_absolute()
+                                                       else REPO_ROOT / session_dir))
         try:
             orchestrator._pipeline()
         except Exception as exc:
