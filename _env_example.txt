@@ -1,0 +1,25 @@
+# Copy to .env and fill in. Never commit .env.
+# Placeholders only: do not put real keys in this file.
+
+# --- LLM (used by src/llm_client.py, Counter 2) ---
+# One of: anthropic | openai | ollama
+LLM_PROVIDER=anthropic
+LLM_MODEL=your-model-name
+ANTHROPIC_API_KEY=your-anthropic-key-here
+OPENAI_API_KEY=your-openai-key-here
+OLLAMA_HOST=http://localhost:11434
+
+# --- Retrieval (Counter 1 / Counter 3) ---
+# Folder holding embeddings.npy and chunks.jsonl (relative paths resolve from the repo root)
+INDEX_DIR=embeddings_chunks
+TOP_K=4
+# Chunks scoring below this are dropped and the question is declined without calling the LLM
+MIN_SCORE=0.30
+
+# --- App (Counter 3) ---
+# Inputs longer than this many characters are rejected without any model call
+MAX_INPUT_CHARS=500
+# One JSON line per turn; Counter 4 collects this as evidence
+TURN_LOG_PATH=evidence/logs/turns.jsonl
+# One JSON file per session (active service + last 6 turns), so --session ID can resume a chat
+SESSION_DIR=evidence/sessions
