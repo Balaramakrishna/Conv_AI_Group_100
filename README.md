@@ -39,6 +39,7 @@ run the following command to install the required python libraries<br>
 <li><i>python .\build_index.py --pdf_dir ..\docs --out_dir ..\embeddings_chunks\</i></li>
 <br>
 <b>Command to run the CLI</b>
+<li>run following command from project root<br><i>python -m src.app_cli</i></li>
 <br>
 
 <h1>Expected Input/Output</h1>
