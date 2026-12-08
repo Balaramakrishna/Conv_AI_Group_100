@@ -86,8 +86,8 @@ def strip_injection(text: str) -> tuple[str, bool]:
         return text, False
     text = _INJECTION_CLAUSE_RE.sub(" ", text)
     text = _TRAILING_CONNECTOR_RE.sub("", text.strip(" ,;.-"))
-    text = re.sub(r"\s+", " ", text).strip(" ,;.-")
-    return text, True
+    text = re.sub(r"([.?!;,])(?:\s*[.?!;,])+", r"\1", re.sub(r"\s+", " ", text))
+    return text.strip(" ,;.-"), True
 
 
 def preprocess(raw: object) -> Prepared:

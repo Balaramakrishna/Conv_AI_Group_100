@@ -2,3 +2,9 @@
 __pycache__/
 .pytest_cache/
 .venv/
+# Live turn logs from running the app; copy final unedited runs to evidence/transcripts/
+evidence/logs/
+# Saved conversation state (masked text), one file per session id
+evidence/sessions/
+# Local copy of the embedding model, only needed to rebuild the index
+model/

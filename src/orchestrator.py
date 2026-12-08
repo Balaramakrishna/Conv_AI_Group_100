@@ -68,7 +68,13 @@ class Reply:
 
 def _load_pipeline():
     from src import generator, retriever, validator
-    return retriever.search, generator.answer, validator.validate
+    # Build the LLM client once; generator.answer() would otherwise reload it on every question.
+    client = generator.make_client()
+
+    def generate(question, chunks):
+        return generator.answer(question, chunks, client=client)
+
+    return retriever.search, generate, validator.validate
 
 
 class Orchestrator:
@@ -154,7 +160,10 @@ class Orchestrator:
 
         debug["cited_ids"] = list(ans.cited_ids)
         debug["grounded"] = ans.grounded
+        debug["generator_status"] = getattr(ans, "status", None)
         if not ans.grounded:
+            if debug["generator_status"] in ("refused", "no_context"):
+                return Reply(NO_COVERAGE_TEXT.format(menu=menu), "decline", [], debug)
             return Reply(UNVERIFIED_TEXT, "decline", [], debug)
 
         by_id = {c.chunk_id: c for c in kept}

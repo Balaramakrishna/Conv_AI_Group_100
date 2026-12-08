@@ -1,8 +1,11 @@
-faiss==1.5.3
-numpy==2.4.6
-pdfplumber==0.11.11
-python-dotenv==1.2.2
-sentence-transformers==6.3.0
-src==0.0.7
-torch==2.13.0
-transformers==5.14.1
+# Python 3.11 or 3.12. Lower bounds are versions the app was run with.
+numpy>=2.3
+torch>=2.13
+sentence-transformers>=6.3
+transformers>=5.14
+accelerate>=1.16
+python-dotenv>=1.2
+pytest>=9.1
+
+# Only needed to rebuild the index from the PDF (src/build_index.py)
+pdfplumber>=0.11

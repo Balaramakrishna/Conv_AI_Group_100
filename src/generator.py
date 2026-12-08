@@ -31,9 +31,13 @@ Programmatic:
 import argparse
 import json
 import re
-from dataclasses import asdict, is_dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, is_dataclass
 
-from llm_client import DEFAULT_MODEL, LLMError, TransformersClient, make_client  # noqa: F401
+try:  # imported as src.generator by the app, or run as a script from src/
+    from src.llm_client import DEFAULT_MODEL, LLMError, TransformersClient, make_client  # noqa: F401
+except ImportError:
+    from llm_client import DEFAULT_MODEL, LLMError, TransformersClient, make_client  # noqa: F401
 
 NO_GUIDANCE = "I don't have guidance on that in the available documents."
 
@@ -216,6 +220,56 @@ def format_response(result: dict) -> str:
     for w in result.get("warnings", []):
         text += f"\n\nNote: {w}. Please verify against the official source."
     return text
+
+
+@dataclass
+class Answer:
+    """Answer contract consumed by the conversation orchestrator.
+
+    cited_ids contains persistent chunk IDs, not temporary S1 prompt labels.
+    grounded records citation checks, not a guarantee of factual entailment.
+    """
+    text: str
+    cited_ids: list[str]
+    grounded: bool
+    status: str = "ok"
+    warnings: list[str] = field(default_factory=list)
+
+
+def _chunk_dict(chunk):
+    if isinstance(chunk, Mapping):
+        return dict(chunk)
+    return {name: getattr(chunk, name) for name in
+            ("chunk_id", "doc_id", "title", "section", "text", "score", "page", "file", "url")
+            if hasattr(chunk, name)}
+
+
+def answer(question: str, chunks, client=None) -> Answer:
+    """Generate from dict or object chunks, with an optional client for testing.
+
+    Backend construction is lazy: empty retrieval never loads a model.
+    Invalid output or unavailable backends decline instead of presenting an
+    unrelated excerpt as an answer.
+    """
+    records = [_chunk_dict(c) for c in chunks]
+    if not records:
+        return Answer(NO_GUIDANCE, [], False, "no_context")
+    if any(not c.get("chunk_id") for c in records):
+        raise ValueError("Every retrieved chunk must have a chunk_id")
+    try:
+        result = Generator(client if client is not None else make_client()).answer(question, records)
+    except Exception:
+        return Answer(NO_GUIDANCE, [], False, "backend_error")
+    if result["status"] != "ok" or result["warnings"]:
+        return Answer(NO_GUIDANCE, [], False, result["status"], result["warnings"])
+    ids = extract_citation_ids(result["answer"])
+    # Convert source labels to the stable IDs used by orchestrator sources/logs.
+    def replace_marker(match):
+        return "".join("[" + records[int(n) - 1]["chunk_id"] + "]"
+                       for n in re.findall(r"S(\d+)", match.group(1)))
+    text = MARKER_RE.sub(replace_marker, result["answer"])
+    return Answer(text, [records[i - 1]["chunk_id"] for i in ids], True,
+                  result["status"], result["warnings"])
 
 
 # ---------------------------------------------------------------------------

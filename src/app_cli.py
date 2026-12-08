@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -20,7 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INDEX_DIR = "embeddings_chunks"
 DEFAULT_SESSION_DIR = "evidence/sessions"
 REQUIRED_INDEX_FILES = ("embeddings.npy", "chunks.jsonl")
-REBUILD_COMMAND = "python -m src.index"
+REBUILD_COMMAND = "python src/build_index.py --pdf_dir docs --out_dir embeddings_chunks (see README)"
+
+WORKING_NOTICE_DELAY = 3.0
 
 EXIT_INDEX_MISSING = 2
 EXIT_PIPELINE_UNAVAILABLE = 3
@@ -62,6 +65,18 @@ def print_reply(reply: Reply, debug: bool) -> None:
     print()
 
 
+def handle_with_notice(orchestrator: Orchestrator, session_id: str, line: str) -> Reply:
+    """Print a hint if the answer takes a while (generating on CPU can take about a minute)."""
+    timer = threading.Timer(WORKING_NOTICE_DELAY, lambda: print(
+        "  ... still working, generating an answer on CPU can take up to a minute", flush=True))
+    timer.daemon = True
+    timer.start()
+    try:
+        return orchestrator.handle(session_id, line)
+    finally:
+        timer.cancel()
+
+
 def main(argv: list[str] | None = None, orchestrator: Orchestrator | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -89,8 +104,10 @@ def main(argv: list[str] | None = None, orchestrator: Orchestrator | None = None
         session_dir = Path(os.getenv("SESSION_DIR", DEFAULT_SESSION_DIR))
         orchestrator = Orchestrator(store=SessionStore(session_dir if session_dir.is_absolute()
                                                        else REPO_ROOT / session_dir))
+        print("Loading the language model and FAQ index. The first run can take a few minutes...", flush=True)
         try:
-            orchestrator._pipeline()
+            retrieve, _, _ = orchestrator._pipeline()
+            retrieve("warm up", k=1, min_score=0.0)  # load the index now, not on the first question
         except Exception as exc:
             print(f"ERROR: could not load the retrieval/answer pipeline: {type(exc).__name__}: {exc}",
                   file=sys.stderr)
@@ -120,7 +137,7 @@ def main(argv: list[str] | None = None, orchestrator: Orchestrator | None = None
             debug = not debug
             print(f"Debug output {'on' if debug else 'off'}.")
             continue
-        print_reply(orchestrator.handle(session_id, line), debug)
+        print_reply(handle_with_notice(orchestrator, session_id, line), debug)
 
     print("Goodbye.")
     return 0
