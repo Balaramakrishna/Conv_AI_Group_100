@@ -4,6 +4,57 @@ The project is a conversational assistant that helps citizens get quick, reliabl
 <br>
 
 <h1>Architecture</h1>
+
+One typed line goes through the seven numbered steps below (the numbers match the diagram). Colours show which team member owns each part: blue is Counter 1 (retrieval), orange is Counter 2 (grounded generation), purple is Counter 3 (conversation workflow and app).
+
+![System architecture](docs/architecture.png)
+
+**Request flow**
+
+1. `app_cli.py` reads the typed line, shows the reply, and handles `/help`, `/reset`, `/debug` and `/quit`. On start-up it checks that the index files exist and that the models load, and exits with a clear message if not.
+2. `preprocess.py` rejects empty, symbol-only and over-long (500 characters) input without calling any model, masks phone, Aadhaar, PAN, e-mail and vehicle or licence numbers, and removes prompt-injection phrases such as "ignore your instructions".
+3. `router.py` picks the action: greeting, clarify, decline or answer. It finds which of the 12 services the question is about (keywords plus typo matching). When the question has no service, such as "How long does it take?", it uses the active service from the session to rewrite it (`followup.py`), or asks the user which service they mean.
+4. `retriever.py` embeds the query with all-MiniLM-L6-v2 and scores it against the 92 chunks by cosine similarity (plain numpy, no vector database). It returns the top 4. The orchestrator then drops chunks below `MIN_SCORE` (0.30); if none are left the question is declined and the LLM is never called.
+5. `generator.py` sends only the kept chunks to the LLM as numbered sources and asks for an answer with `[S#]` citations. A bad citation gets one retry. A refusal or an LLM error produces an ungrounded answer.
+6. `validator.py` checks that every cited chunk was retrieved in this turn, that every `[marker]` in the text is a cited chunk, and that the text is not empty. Otherwise the answer is replaced by a "no guidance" text.
+7. `orchestrator.py` builds the reply (answer text plus a `Sources:` list, or a fixed decline text), updates the session, saves it, and appends one line to the turn log.
+
+Questions that need no retrieval (invalid input, greetings, clarifications, injection-only input) leave early, so they never reach the retriever or the LLM. These are the dashed lines in the diagram.
+
+**Stored data**
+
+| Data | Location | Written by |
+|---|---|---|
+| Vector index (92 chunks, 384 dimensions) | `embeddings_chunks/` (`embeddings.npy`, `chunks.jsonl`, `index_meta.json`) | `src/build_index.py`, once, from `docs/parivahan-faq.pdf` |
+| Session state (active service, pending question, last 6 turns) | `evidence/sessions/<id>.json` (`SESSION_DIR`) | `session.py`; lets `--session ID` resume a conversation |
+| Turn log (masked input, route, chunk scores, citations, latency) | `evidence/logs/turns.jsonl` (`TURN_LOG_PATH`) | `orchestrator.py` |
+| Settings | `.env` (copy of `.env.example`) | you |
+
+User input is masked before it reaches the router, the sessions or the logs, so raw phone numbers and IDs are never stored.
+
+**Technology choices**
+
+| Part | Choice | Why |
+|---|---|---|
+| Embeddings | all-MiniLM-L6-v2 (sentence-transformers) | Small, runs locally, no API key |
+| Search | cosine similarity in numpy | 92 chunks, so exact search is instant and needs no vector database |
+| Chunking | at most 180 tokens, 40 overlap, with page and section metadata | Keeps steps together and gives each answer a page and section to cite |
+| LLM | Hugging Face transformers through `llm_client.py`, chosen with `LLM_MODEL` (Gemma 4 E2B by default; Qwen2.5-3B-Instruct was tested end to end on CPU) | Runs locally, no API key or cost |
+| Interface | Command-line chat | Easy to record as unedited transcripts |
+
+**Component interfaces**
+
+- `retriever.search(query, k, min_score)` returns a list of `Chunk` objects (`chunk_id`, `doc_id`, `title`, `section`, `text`, `score`).
+- `generator.answer(question, chunks)` returns an `Answer` (`text`, `cited_ids`, `grounded`, `status`).
+- `validator.validate(answer, chunks)` returns an `Answer`.
+- `orchestrator.handle(session_id, user_text)` returns a `Reply` (`text`, `action`, `sources`, `debug`), where `action` is one of `answer`, `clarify`, `decline`, `invalid`, `greeting`.
+
+**Decision flow inside the conversation layer**
+
+The diagram below shows how `preprocess.py`, `router.py` and `orchestrator.py` choose the action for each input, the three places the answer path can still end in a decline, and what is saved after every turn.
+
+![Decision flow](docs/components.png)
+
 <br>
 
 <h1>Prerequisites</h1>
