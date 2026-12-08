@@ -5,7 +5,7 @@ The project is a conversational assistant that helps citizens get quick, reliabl
 
 <h1>Architecture</h1>
 
-One typed line goes through the seven numbered steps below (the numbers match the diagram). Colours show which team member owns each part: blue is Counter 1 (retrieval), orange is Counter 2 (grounded generation), purple is Counter 3 (conversation workflow and app).
+One typed line goes through four stages: user input, the orchestrator and decision flow, the selected operations (L6 semantic retrieval and L7-L8 grounded RAG), and validated output. The seven numbered steps below match the numbers in the diagram. Colours show which team member owns each part: blue is Counter 1 (retrieval), orange is Counter 2 (grounded generation), purple is Counter 3 (conversation workflow and app). Green arrows (R1 to R3) mark where conversation state is read, amber arrows (W1 to W3) where it is updated and saved, and the red E1 to E5 badges mark error handling.
 
 ![System architecture](docs/architecture.png)
 
@@ -48,6 +48,38 @@ User input is masked before it reaches the router, the sessions or the logs, so 
 - `generator.answer(question, chunks)` returns an `Answer` (`text`, `cited_ids`, `grounded`, `status`).
 - `validator.validate(answer, chunks)` returns an `Answer`.
 - `orchestrator.handle(session_id, user_text)` returns a `Reply` (`text`, `action`, `sources`, `debug`), where `action` is one of `answer`, `clarify`, `decline`, `invalid`, `greeting`.
+
+**Component-level view and conversation state**
+
+The sequence diagram below shows one question as a series of calls between the components, the data passed in each call, and every point where the session state is read or updated.
+
+![Component-level diagram](docs/component_diagram.png)
+
+The session keeps the active service, a pending clarification question, the number of clarification attempts and the last 6 turns. It is L1-L3 conversation context, not an L5 memory capability.
+
+| Marker | Where | What |
+|---|---|---|
+| R1 | `orchestrator.handle()` start | `SessionStore.get(id)` loads `evidence/sessions/<id>.json` if it exists, so a session can resume |
+| R2 | `router.route()` | reads the active service, pending question and clarify attempts to choose the action |
+| R3 | `followup.rewrite()` | reads `session.topic_question()` (the last answered, non-follow-up question) to rewrite follow-ups |
+| W1 | `_update_state()` | sets the active service; sets or clears the pending question and clarify attempts |
+| W2 | `_update_state()` | adds the turn (masked text, query, action, intent); the last 6 are kept |
+| W3 | `SessionStore.save()` | writes `<id>.json` after every usable input (state persistence) |
+| W4 | `/reset` | `SessionStore.reset()` clears the session and deletes `<id>.json` |
+
+State reaches retrieval and the LLM only through the rewritten query, for example "Driving licence: what if it expired more than a year ago? (follow-up to: How do I renew my driving licence?)". The LLM never sees the chat history. Invalid and injection-only input never touch the state, and a greeting only adds a turn.
+
+**Error handling**
+
+| Marker | Case | Result |
+|---|---|---|
+| E1 | empty, over 500 characters or symbols-only input; injection-only input | friendly "invalid" message or a fixed refusal, no model call |
+| E2 | no chunk scores at or above `MIN_SCORE` (0.30) | decline "not in the FAQ", the LLM is never called |
+| E3 | retrieval or LLM exception | decline, error recorded in the debug output and turn log |
+| E4 | cited id not retrieved, markers do not match, or the model refuses | decline instead of showing an unverified answer |
+| E5 | start-up: missing index (exit 2) or model load failure (exit 3) | clear message with the rebuild command or the reason |
+
+**Latency, reliability and cost.** Routing and early exits take under 1 ms. The LLM dominates the time: 20 to 50 seconds per answer on a CPU-only laptop, plus a few minutes to load the models on the first start. Every shown answer needs a retrieved, validated citation, and there are four decline paths so the assistant does not guess. Both models run locally, so there are no API fees; the one-time download is about 6 GB for Qwen2.5-3B (10 GB for Gemma) plus 90 MB for the embedding model.
 
 **Decision flow inside the conversation layer**
 
