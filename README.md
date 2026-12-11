@@ -107,9 +107,6 @@ The diagram below shows how `preprocess.py`, `router.py` and `orchestrator.py` c
 <li>gemma-4-E2B-it</li>
 <br>
 
-<h1>Setup</h1>
-<br>
-
 <h1>Installation</h1>
 run the following command to install the required python libraries<br>
 <li><i>pip install -r requirements.txt</i></li>
@@ -125,12 +122,6 @@ run the following command to install the required python libraries<br>
 <li>run following command from project root<br><i>python -m src.app_cli</i></li>
 <br>
 
-<h1>Expected Input/Output</h1>
-<br>
-
-<h1>Tests</h1>
-<br>
-
 
 <h1>Limitations</h1>
 <li>The assistant relies on a single 45-page FAQ PDF, so it can only be as complete and current as that document.</li>
@@ -140,4 +131,10 @@ run the following command to install the required python libraries<br>
 <br>
 
 <h1>Team Ownership</h1>
+| Member                     | Registration No                                                                                            | Technical Contribution                                                     | Video timestamp | Demonstrated component                                              | Repository evidence (commit IDs) |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------- | -------------------------------- |
+| DEVANSH KAUSHIK            | [2025aa05519](mailto:%320%32%35a%61%30%35%35%319@%77%69%6c%70%2eb%69%74%73-%70%69%6c%61n%69.%61%63.%69%6e) | Session and follow up code                                                 | 11.16 to 16.50  | session and followup work process associated with route python file | 57482f3<br>4b04c6f<br>bcd2dbc    |
+| PRASHANT                   | [2025ab05113](mailto:%32%30%325%61b%30%35%31%31%33@wi%6c%70.%62%69%74%73-p%69%6c%61n%69%2eac.i%6e)         | Grounded answer generation + validation for the Citizen Public-Service FAQ | 05.06 to 11.15  | Generator, prompts                                                  | 90b1497<br>f9e00c1               |
+| P KUMARA SWAMY             | [2025ab05156](mailto:%32%3025a%6205%31%35%36@wi%6c%70.%62%69t%73%2d%70%69%6can%69.%61c.%69%6e)             | CLI App<br>Orchestrator, preprocess, router<br>Session (Some Part)         | 16.50 to 23.15  | CLI App<br>Orchestrator                                             | 37bd58a<br>b2ed554<br>4da8cc7    |
+| RACHUMALLU BALARAMAKRISHNA | [2025ab05298](mailto:2%30%325a%620%352%39%38@w%69%6cp.%62i%74s%2d%70%69%6c%61n%69%2ea%63.i%6e)             | Corpus collection, embedding generation, llm interface                     | 00.00 to 05.06  | Embeddings generation                                               | e8aea87<br>ba1c05d<br>59e09a9    |
 <br><br>
